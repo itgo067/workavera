@@ -8,9 +8,15 @@ pb_data
 coverage.out
 *.test
 
-# The frontend is built on the host; only its dist output (plus the Go embed
-# stub that compiles it into the binary) enters Docker.
-frontend/**
-!frontend/embed.go
-!frontend/dist/
-!frontend/dist/**
+# Frontend source is needed for Lazycat dev builds; keep generated junk out.
+frontend/node_modules/
+frontend/coverage/
+frontend/.vite/
+frontend/*.tsbuildinfo
+frontend/*.local
+frontend/logs/
+frontend/*.log
+# Lazycat generated package artifacts
+lazycat/.lzc-cli-*
+lazycat/*.lpk
+lazycat/image-map.release.txt
