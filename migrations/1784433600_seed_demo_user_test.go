@@ -48,6 +48,51 @@ func TestSeedDemoUser(t *testing.T) {
 	}
 }
 
+func TestSeedDemoUserUsesEnvironmentCredentials(t *testing.T) {
+	t.Setenv("WORKAVERA_INITIAL_USER_EMAIL", "owner@lazycat.local")
+	t.Setenv("WORKAVERA_INITIAL_USER_PASSWORD", "lazycat-secret")
+	t.Setenv("WORKAVERA_INITIAL_USER_NAME", "Lazycat Owner")
+
+	app, err := tests.NewTestApp(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Cleanup()
+
+	record, err := app.FindRecordById(usersCollectionName, demoUserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record.Email() != "owner@lazycat.local" {
+		t.Fatalf("unexpected seeded email: %q", record.Email())
+	}
+	if record.GetString("name") != "Lazycat Owner" {
+		t.Fatalf("unexpected seeded name: %q", record.GetString("name"))
+	}
+	if !record.ValidatePassword("lazycat-secret") {
+		t.Fatal("seeded user password does not match env credential")
+	}
+}
+
+func TestRemoveDemoUserRemovesEnvironmentSeededUser(t *testing.T) {
+	t.Setenv("WORKAVERA_INITIAL_USER_EMAIL", "owner@lazycat.local")
+	t.Setenv("WORKAVERA_INITIAL_USER_PASSWORD", "lazycat-secret")
+	t.Setenv("WORKAVERA_INITIAL_USER_NAME", "Lazycat Owner")
+
+	app, err := tests.NewTestApp(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Cleanup()
+
+	if err := removeDemoUser(app); err != nil {
+		t.Fatalf("remove env seeded user: %v", err)
+	}
+	if _, err := app.FindRecordById(usersCollectionName, demoUserID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected env seeded user to be removed, got %v", err)
+	}
+}
+
 func TestSeedDemoUserSkipsNonEmptyUsersCollection(t *testing.T) {
 	app, err := tests.NewTestApp(t.TempDir())
 	if err != nil {

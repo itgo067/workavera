@@ -3,6 +3,8 @@ package migrations
 import (
 	"database/sql"
 	"errors"
+	"os"
+	"strings"
 
 	"github.com/pocketbase/pocketbase/core"
 	m "github.com/pocketbase/pocketbase/migrations"
@@ -13,6 +15,10 @@ const (
 	demoUserEmail    = "demo@workavera.local"
 	demoUserPassword = "workavera"
 	demoUserName     = "Demo User"
+
+	initialUserEmailEnv    = "WORKAVERA_INITIAL_USER_EMAIL"
+	initialUserPasswordEnv = "WORKAVERA_INITIAL_USER_PASSWORD"
+	initialUserNameEnv     = "WORKAVERA_INITIAL_USER_NAME"
 )
 
 func init() {
@@ -33,15 +39,30 @@ func seedDemoUser(app core.App) error {
 		return err
 	}
 
+	email, password, name := initialUserCredentials()
+
 	record := core.NewRecord(users)
 	record.Id = demoUserID
-	record.SetEmail(demoUserEmail)
-	record.SetPassword(demoUserPassword)
+	record.SetEmail(email)
+	record.SetPassword(password)
 	record.SetVerified(true)
 	record.SetEmailVisibility(true)
-	record.Set("name", demoUserName)
+	record.Set("name", name)
 
 	return app.Save(record)
+}
+
+func initialUserCredentials() (email, password, name string) {
+	return envOrDefault(initialUserEmailEnv, demoUserEmail),
+		envOrDefault(initialUserPasswordEnv, demoUserPassword),
+		envOrDefault(initialUserNameEnv, demoUserName)
+}
+
+func envOrDefault(key, fallback string) string {
+	if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+		return value
+	}
+	return fallback
 }
 
 func removeDemoUser(app core.App) error {
@@ -52,7 +73,8 @@ func removeDemoUser(app core.App) error {
 	if err != nil {
 		return err
 	}
-	if record.Email() != demoUserEmail {
+	initialEmail, _, _ := initialUserCredentials()
+	if record.Email() != demoUserEmail && record.Email() != initialEmail {
 		return nil
 	}
 
