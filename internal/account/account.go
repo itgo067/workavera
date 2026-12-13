@@ -17,6 +17,8 @@ const usersCollection = "users"
 //     immediately;
 //   - only a superuser may clear the flag (users cannot reactivate themselves).
 func Register(app core.App) {
+	registerLazycatOIDC(app)
+
 	app.OnRecordAuthRequest(usersCollection).BindFunc(func(event *core.RecordAuthRequestEvent) error {
 		if event.Record != nil && event.Record.GetBool("deactivated") {
 			return event.ForbiddenError("This account has been deactivated.", nil)

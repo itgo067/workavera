@@ -6,7 +6,7 @@ import { pb } from "@/lib/pocketbase"
 
 export type UserStatus = "online" | "away" | "busy" | "offline"
 
-type UserRecord = RecordModel & {
+export type UserRecord = RecordModel & {
   name: string
   email: string
   avatar: string
@@ -36,12 +36,20 @@ export type ProfileUpdate = {
   avatar?: File
 }
 
+export const lazycatAuthSessionStorageKey = "workavera_lazycat_auth"
+
+export type ExternalAuthPayload = {
+  token: string
+  record: UserRecord
+}
+
 type AuthState = {
   user: User | null
   isAuthenticated: boolean
   initialized: boolean
   initialize: () => Promise<void>
   login: (email: string, password: string) => Promise<void>
+  completeExternalLogin: (payload: ExternalAuthPayload) => void
   logout: () => void
   updateProfile: (profile: ProfileUpdate) => Promise<User>
   updatePassword: (
@@ -130,6 +138,18 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         cause: error,
       })
     }
+  },
+
+  completeExternalLogin: (payload) => {
+    if (!payload.token || !payload.record?.id) {
+      throw new Error("Invalid external authentication response")
+    }
+    pb.authStore.save(payload.token, payload.record)
+    set({
+      user: toUser(payload.record),
+      isAuthenticated: true,
+      initialized: true,
+    })
   },
 
   logout: () => {
