@@ -1,0 +1,69 @@
+# syntax=docker/dockerfile:1
+
+# TARGETARCH is provided automatically by buildx (amd64 / arm64).
+ARG TARGETARCH
+
+FROM node:22-alpine AS frontend-builder
+
+WORKDIR /src/frontend
+
+RUN corepack enable
+
+COPY frontend/package.json ./package.json
+COPY frontend/pnpm-lock.yaml ./pnpm-lock.yaml
+COPY frontend/pnpm-workspace.yaml ./pnpm-workspace.yaml
+COPY frontend/tsconfig.json ./tsconfig.json
+COPY frontend/tsconfig.app.json ./tsconfig.app.json
+COPY frontend/tsconfig.node.json ./tsconfig.node.json
+COPY frontend/vite.config.ts ./vite.config.ts
+COPY frontend/index.html ./index.html
+COPY frontend/components.json ./components.json
+COPY frontend/public ./public
+COPY frontend/src ./src
+RUN pnpm install --frozen-lockfile \
+    && pnpm build
+
+FROM golang:1.27-alpine AS backend-builder
+
+WORKDIR /src
+
+
+RUN apk add --no-cache ca-certificates
+
+COPY go.mod ./go.mod
+COPY go.sum ./go.sum
+COPY VERSION ./VERSION
+RUN go mod download
+
+COPY workavera.go ./workavera.go
+COPY internal ./internal
+COPY migrations ./migrations
+COPY frontend/embed.go ./frontend/embed.go
+COPY --from=frontend-builder /src/frontend/dist ./frontend/dist
+
+RUN VERSION="$(cat VERSION)" \
+    && CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH:-amd64} go build \
+      -trimpath \
+      -ldflags="-s -w -X main.version=${VERSION}" \
+      -o /out/workavera .
+
+FROM alpine:3.22
+
+ARG APP_VERSION=dev
+ENV APP_VERSION="${APP_VERSION}"
+
+RUN apk add --no-cache ca-certificates tzdata \
+    && addgroup -S workavera \
+    && adduser -S -G workavera workavera \
+    && mkdir -p /app/pb_data \
+    && chown workavera:workavera /app/pb_data
+
+WORKDIR /app
+
+COPY --chown=workavera:workavera --from=backend-builder /out/workavera ./workavera
+
+EXPOSE 8090
+VOLUME ["/app/pb_data"]
+
+ENTRYPOINT ["./workavera"]
+CMD ["serve", "--http=0.0.0.0:8090"]
