@@ -1,10 +1,11 @@
 name: Upstream watch
 
-# 每周检查上游是否有新版本/新提交，有就开 issue 提醒跟版。
-# 定时 workflow 只在默认分支上运行，所以本 fork 的默认分支是 lazycat。
+# 每周六检查上游有没有新版本，有就开 issue 提醒跟版。
+# 定时 workflow 只在默认分支运行，所以本 fork 的默认分支是 lazycat。
+# 上游没有 semver tag 的项目（如 roundtable）按提交数判断。
 on:
   schedule:
-    - cron: '0 3 * * 1'   # 每周一 03:00 UTC
+    - cron: '0 1 * * 6'   # 周六 09:00 Asia/Shanghai（UTC+8）
   workflow_dispatch:
 
 permissions:
@@ -25,38 +26,54 @@ jobs:
       - name: Compare with upstream
         id: cmp
         run: |
-          set -euo pipefail
+          set -uo pipefail
           git remote add upstream "$UPSTREAM" 2>/dev/null || git remote set-url upstream "$UPSTREAM"
-          git fetch --quiet --tags upstream
+
           UBR=$(git ls-remote --symref upstream HEAD | awk '/^ref:/{print $2}' | sed 's|refs/heads/||')
-          git fetch --quiet upstream "$UBR"
-          base=$(git merge-base HEAD "upstream/$UBR" || echo "")
-          if [ -z "$base" ]; then
-            echo "no common ancestor with upstream"; ahead=0
-          else
-            ahead=$(git rev-list --count "$base..upstream/$UBR")
+          echo "upstream_branch=$UBR"
+
+          # 只拉分支，不拉 tag：本地自打的 tag 与上游同名不同提交，--tags 会被拒绝
+          if ! git fetch --quiet --no-tags upstream "$UBR"; then
+            echo "action=none" >> "$GITHUB_OUTPUT"
+            echo "::warning::fetch upstream failed"
+            exit 0
           fi
+
+          base=$(git merge-base HEAD "upstream/$UBR" || true)
+          if [ -z "$base" ]; then ahead=0; else ahead=$(git rev-list --count "$base..upstream/$UBR"); fi
+
           semver='^v?[0-9]+\.[0-9]+\.[0-9]+$'
           ours=$(git tag --sort=-v:refname | grep -E "$semver" | head -1 || true)
-          theirs=$(git tag --sort=-v:refname | grep -E "$semver" | head -1 || true)
-          # 只保留上游独有的 tag
+          upstream_tags=$(git ls-remote --tags --refs upstream | sed 's|.*refs/tags/||' | grep -E "$semver" | sort -V || true)
+          have=$(git tag | grep -E "$semver" || true)
+
           newest=""
-          if [ -n "$theirs" ]; then
+          if [ -n "$upstream_tags" ]; then
             while read -r t; do
               [ -z "$t" ] && continue
-              if ! git merge-base --is-ancestor "$t" HEAD 2>/dev/null; then newest="$t"; break; fi
-            done < <(git tag --sort=-v:refname | grep -E "$semver")
+              grep -qx "$t" <<< "$have" || { newest="$t"; break; }
+            done < <(echo "$upstream_tags" | tac)
           fi
-          echo "ours=${ours:-none}"
-          echo "upstream_newest_tag=${newest:-none}"
+
+          echo "local_latest=${ours:-none}"
+          echo "upstream_latest=${newest:-none}"
           echo "behind_commits=$ahead"
-          echo "upstream_branch=$UBR"
-          if [ -n "$newest" ]; then
-            echo "action=tag" >> "$GITHUB_OUTPUT"
-            echo "detail=上游发布了新版本 ${newest}（本地最新 ${ours:-none}）" >> "$GITHUB_OUTPUT"
-          elif [ "$ahead" -gt 0 ]; then
-            echo "action=commits" >> "$GITHUB_OUTPUT"
-            echo "detail=上游 ${UBR} 分支比当前基线多 ${ahead} 个提交（上游无可用 tag）" >> "$GITHUB_OUTPUT"
+
+          if [ -z "$upstream_tags" ]; then
+            # 上游无 semver tag：按提交数判断
+            if [ "$ahead" -gt 0 ]; then
+              {
+                echo "action=commits"
+                echo "detail=上游 ${UBR} 比当前基线多 ${ahead} 个提交（上游无 release tag，版本号由我们自定）"
+              } >> "$GITHUB_OUTPUT"
+            else
+              echo "action=none" >> "$GITHUB_OUTPUT"
+            fi
+          elif [ -n "$newest" ]; then
+            {
+              echo "action=tag"
+              echo "detail=上游发布了新版本 ${newest}（本地最新 ${ours:-none}）"
+            } >> "$GITHUB_OUTPUT"
           else
             echo "action=none" >> "$GITHUB_OUTPUT"
           fi
@@ -73,16 +90,15 @@ jobs:
             const body = [
               detail,
               '',
-              '**下一步**：在本地 fork 里 `git fetch upstream && git merge upstream/<branch>`（冲突会在这里暴露），解决后打新 tag 并 push，CI 会自动构建镜像，打包仓的 Action 会自动发版。',
+              '**下一步**：本地 `git fetch upstream && git merge upstream/<branch>`（冲突会在这里暴露），解决后打新 tag 并 push，fork CI 会自动构建镜像，打包仓的 Action 会自动发版。',
               '',
-              `- 仓库：${context.repo.owner}/${context.repo.repo}`,
-              `- 分支：${context.ref.replace('refs/heads/', '')}`,
               `- 检查时间：${new Date().toISOString()}`,
+              `- 仓库：${context.repo.owner}/${context.repo.repo}`,
             ].join('\n');
-            const existing = await github.rest.issues.listForRepo({
+            const { data: issues } = await github.rest.issues.listForRepo({
               owner: context.repo.owner, repo: context.repo.repo, state: 'open', per_page: 100,
             });
-            const hit = existing.data.find(i => i.title === title);
+            const hit = issues.find(i => i.title === title);
             if (hit) {
               await github.rest.issues.update({ owner: context.repo.owner, repo: context.repo.repo, issue_number: hit.number, body });
             } else {
